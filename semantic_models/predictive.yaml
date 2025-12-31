@@ -1,0 +1,244 @@
+# ============================================================================
+# Semantic Model: Predictive Maintenance Agent
+# Purpose: Future-risk advisor for failure forecasting
+# Requirements: 6.1, 6.2
+# ============================================================================
+
+name: predictive_maintenance_agent
+description: |
+  Predictive maintenance agent that identifies high-risk vehicles and suppliers
+  by analyzing forecast outputs, ranking by predicted failure counts, and
+  recommending preventive actions before failures occur.
+
+tables:
+  - name: WEEKLY_FORECAST_TABLE
+    description: 30-day failure forecasts with 95% confidence intervals
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: WEEKLY_FORECAST_TABLE
+    dimensions:
+      - name: forecast_date
+        synonyms: [date, week, when, future date]
+        description: Date of the forecast prediction
+        data_type: DATE
+        expr: FORECAST_DATE
+      - name: supplier_id
+        synonyms: [supplier, manufacturer]
+        description: Supplier identifier
+        data_type: NUMBER
+        expr: SUPPLIER_ID
+      - name: battery_type_id
+        synonyms: [battery type, battery]
+        description: Battery type identifier
+        data_type: NUMBER
+        expr: BATTERY_TYPE_ID
+      - name: generated_at
+        synonyms: [forecast time, generated, created]
+        description: Timestamp when forecast was generated
+        data_type: TIMESTAMP
+        expr: GENERATED_AT
+    measures:
+      - name: predicted_dtc_count
+        synonyms: [predicted failures, forecast, expected failures]
+        description: Predicted number of DTC failures
+        data_type: NUMBER
+        expr: PREDICTED_DTC_COUNT
+        default_aggregation: sum
+      - name: confidence_low
+        synonyms: [lower bound, minimum, worst case]
+        description: Lower bound of 95% confidence interval
+        data_type: NUMBER
+        expr: CONFIDENCE_LOW
+        default_aggregation: sum
+      - name: confidence_high
+        synonyms: [upper bound, maximum, best case]
+        description: Upper bound of 95% confidence interval
+        data_type: NUMBER
+        expr: CONFIDENCE_HIGH
+        default_aggregation: sum
+      - name: confidence_range
+        synonyms: [uncertainty, range, spread]
+        description: Width of confidence interval
+        data_type: NUMBER
+        expr: CONFIDENCE_HIGH - CONFIDENCE_LOW
+        default_aggregation: avg
+
+  - name: BATTERY_EVENTS_VIEW
+    description: Historical battery events for context and trend analysis
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: BATTERY_EVENTS_VIEW
+    dimensions:
+      - name: event_date
+        synonyms: [date, day, when]
+        description: Date of the battery event
+        data_type: DATE
+        expr: DATE(DATE_VALUES)
+      - name: supplier_name
+        synonyms: [supplier, manufacturer]
+        description: Battery supplier name
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+      - name: battery_type_name
+        synonyms: [battery type, battery chemistry]
+        description: Battery type name
+        data_type: VARCHAR
+        expr: BATTERY_TYPE_NAME
+      - name: state
+        synonyms: [location, state name, region]
+        description: US state where vehicle is located
+        data_type: VARCHAR
+        expr: STATE
+    measures:
+      - name: historical_failures
+        synonyms: [past failures, historical count]
+        description: Historical count of failures
+        data_type: NUMBER
+        expr: COUNT(*)
+        default_aggregation: sum
+
+  - name: WEEKLY_FEATURES
+    description: Weekly aggregated features with weather data
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: WEEKLY_FEATURES
+    dimensions:
+      - name: week_start
+        synonyms: [week, date, week beginning]
+        description: Start date of the week
+        data_type: DATE
+        expr: WEEK_START
+      - name: supplier_id
+        synonyms: [supplier, manufacturer]
+        description: Supplier identifier
+        data_type: NUMBER
+        expr: SUPPLIER_ID
+      - name: battery_type_id
+        synonyms: [battery type, battery]
+        description: Battery type identifier
+        data_type: NUMBER
+        expr: BATTERY_TYPE_ID
+    measures:
+      - name: weekly_dtc_total
+        synonyms: [weekly failures, week total, DTC count]
+        description: Total DTC count for the week
+        data_type: NUMBER
+        expr: WEEKLY_DTC_TOTAL
+        default_aggregation: sum
+      - name: avg_week_temp_f
+        synonyms: [temperature, avg temp, weather]
+        description: Average weekly temperature in Fahrenheit
+        data_type: NUMBER
+        expr: AVG_WEEK_TEMP_F
+        default_aggregation: avg
+      - name: avg_week_wind_mph
+        synonyms: [wind speed, wind]
+        description: Average weekly wind speed in MPH
+        data_type: NUMBER
+        expr: AVG_WEEK_WIND_MPH
+        default_aggregation: avg
+      - name: total_snowfall_in
+        synonyms: [snowfall, snow, precipitation]
+        description: Total weekly snowfall in inches
+        data_type: NUMBER
+        expr: TOTAL_SNOWFALL_IN
+        default_aggregation: sum
+
+# Relationships between tables
+relationships:
+  - name: forecast_to_historical
+    left_table: WEEKLY_FORECAST_TABLE
+    right_table: BATTERY_EVENTS_VIEW
+    join_type: left
+    join_condition: |
+      WEEKLY_FORECAST_TABLE.SUPPLIER_ID = BATTERY_EVENTS_VIEW.SUPPLIER_ID
+
+  - name: forecast_to_features
+    left_table: WEEKLY_FORECAST_TABLE
+    right_table: WEEKLY_FEATURES
+    join_type: left
+    join_condition: |
+      WEEKLY_FORECAST_TABLE.SUPPLIER_ID = WEEKLY_FEATURES.SUPPLIER_ID
+      AND WEEKLY_FORECAST_TABLE.BATTERY_TYPE_ID = WEEKLY_FEATURES.BATTERY_TYPE_ID
+
+# Sample questions the agent can answer
+verified_queries:
+  - question: "Which battery type will fail most next month?"
+    sql: |
+      SELECT 
+        f.battery_type_id,
+        b.battery_type_name,
+        SUM(f.predicted_dtc_count) as total_predicted_failures,
+        AVG(f.confidence_high - f.confidence_low) as avg_uncertainty
+      FROM WEEKLY_FORECAST_TABLE f
+      LEFT JOIN BATTERY_EVENTS_VIEW b ON f.battery_type_id = b.battery_type_id
+      WHERE f.forecast_date >= CURRENT_DATE()
+        AND f.forecast_date < DATEADD(day, 30, CURRENT_DATE())
+      GROUP BY f.battery_type_id, b.battery_type_name
+      ORDER BY total_predicted_failures DESC
+      LIMIT 5
+
+  - question: "Which supplier needs proactive inspection?"
+    sql: |
+      SELECT 
+        f.supplier_id,
+        b.supplier_name,
+        SUM(f.predicted_dtc_count) as total_predicted_failures,
+        AVG(f.confidence_high) as worst_case_scenario,
+        CASE 
+          WHEN SUM(f.predicted_dtc_count) > 10000 THEN 'CRITICAL - Immediate inspection required'
+          WHEN SUM(f.predicted_dtc_count) > 5000 THEN 'HIGH - Schedule inspection within 1 week'
+          WHEN SUM(f.predicted_dtc_count) > 2000 THEN 'MEDIUM - Monitor closely'
+          ELSE 'LOW - Normal monitoring'
+        END as risk_level
+      FROM WEEKLY_FORECAST_TABLE f
+      LEFT JOIN BATTERY_EVENTS_VIEW b ON f.supplier_id = b.supplier_id
+      WHERE f.forecast_date >= CURRENT_DATE()
+        AND f.forecast_date < DATEADD(day, 30, CURRENT_DATE())
+      GROUP BY f.supplier_id, b.supplier_name
+      ORDER BY total_predicted_failures DESC
+
+  - question: "Show me the 30-day failure forecast"
+    sql: |
+      SELECT 
+        f.forecast_date,
+        b.supplier_name,
+        bt.battery_type_name,
+        f.predicted_dtc_count,
+        f.confidence_low,
+        f.confidence_high,
+        (f.confidence_high - f.confidence_low) as uncertainty_range
+      FROM WEEKLY_FORECAST_TABLE f
+      LEFT JOIN BATTERY_EVENTS_VIEW b ON f.supplier_id = b.supplier_id
+      LEFT JOIN BATTERY_EVENTS_VIEW bt ON f.battery_type_id = bt.battery_type_id
+      WHERE f.forecast_date >= CURRENT_DATE()
+        AND f.forecast_date < DATEADD(day, 30, CURRENT_DATE())
+      ORDER BY f.forecast_date, f.predicted_dtc_count DESC
+
+  - question: "Compare forecast vs historical for Supplier 1"
+    sql: |
+      WITH historical AS (
+        SELECT 
+          DATE_TRUNC('week', DATE(date_values)) as week_start,
+          COUNT(*) as actual_failures
+        FROM BATTERY_EVENTS_VIEW
+        WHERE supplier_id = 1
+          AND DATE(date_values) >= DATEADD(day, -30, CURRENT_DATE())
+        GROUP BY week_start
+      ),
+      forecast AS (
+        SELECT 
+          forecast_date,
+          SUM(predicted_dtc_count) as predicted_failures
+        FROM WEEKLY_FORECAST_TABLE
+        WHERE supplier_id = 1
+          AND forecast_date >= CURRENT_DATE()
+        GROUP BY forecast_date
+      )
+      SELECT * FROM historical
+      UNION ALL
+      SELECT * FROM forecast
+      ORDER BY week_start

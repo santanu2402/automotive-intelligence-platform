@@ -1,0 +1,9 @@
+definition_version: 1
+streamlit:
+  name: automotive_intelligence_app
+  title: "Automotive Intelligence Platform"
+  query_warehouse: COMPUTE_WH
+  main_file: streamlit_app.py
+  pages_dir: pages
+  env_file: environment.yml
+  stage: HACKATHON_DB.ANALYTICS.streamlit

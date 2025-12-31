@@ -1,0 +1,87 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# Streamlit
+.streamlit/
+output/
+bundle/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Snowflake
+.snowflake/
+connections.toml
+
+# Data files (CSV contains sensitive data)
+Dataset/
+*.csv
+*.xlsx
+
+# Logs and temp files
+*.log
+logs/
+tmp/
+temp/
+
+# Documentation artifacts (AI-generated summaries)
+*SUMMARY*.md
+*COMPLETE*.md
+*FIX*.md
+*HANDOFF*.md
+*SESSION*.md
+*PHASE*.md
+*TASK_*.md
+*VERIFICATION*.md
+*AUDIT*.md
+*STATUS*.md
+*REPORT*.md
+DEMO_CHEAT_SHEET.txt
+question.txt
+graphs.txt
+folders_created_by_me.txt
+
+# Internal process docs
+.kiro/
+todo/
+bin/
+Rules & Links/
+
+# Backup folders
+github-repo-root-cause-analysis-for-vehicle-product-quality-with-snowflake/
+automotive-intelligence-platform/

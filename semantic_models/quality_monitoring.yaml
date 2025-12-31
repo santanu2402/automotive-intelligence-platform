@@ -1,0 +1,198 @@
+# ============================================================================
+# Semantic Model: Quality Monitoring Agent
+# Purpose: Real-time quality sentinel for anomaly detection and monitoring
+# Requirements: 4.1
+# ============================================================================
+
+name: quality_monitoring_agent
+description: |
+  Real-time quality monitoring agent that assesses anomaly detection outputs,
+  explains severity levels, identifies affected suppliers, and classifies
+  abnormal failure patterns.
+
+tables:
+  - name: DAILY_FEATURES
+    description: Daily DTC counts with 7-day rolling statistics for anomaly detection
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: DAILY_FEATURES
+    dimensions:
+      - name: event_date
+        synonyms: [date, day, when]
+        description: Date of the DTC event
+        data_type: DATE
+        expr: EVENT_DATE
+      - name: supplier_id
+        synonyms: [supplier, manufacturer]
+        description: Unique identifier for battery supplier
+        data_type: NUMBER
+        expr: SUPPLIER_ID
+      - name: battery_type_id
+        synonyms: [battery type, battery]
+        description: Unique identifier for battery type
+        data_type: NUMBER
+        expr: BATTERY_TYPE_ID
+    measures:
+      - name: dtc_count
+        synonyms: [failures, error count, DTC events]
+        description: Daily count of diagnostic trouble codes
+        data_type: NUMBER
+        expr: DTC_COUNT
+        default_aggregation: sum
+      - name: roll7_mean
+        synonyms: [rolling average, 7-day mean, average]
+        description: 7-day rolling mean of DTC counts
+        data_type: NUMBER
+        expr: ROLL7_MEAN
+        default_aggregation: avg
+      - name: roll7_std
+        synonyms: [rolling std dev, standard deviation, volatility]
+        description: 7-day rolling standard deviation of DTC counts
+        data_type: NUMBER
+        expr: ROLL7_STD
+        default_aggregation: avg
+
+  - name: ANOMALY_ALERTS_LOG
+    description: Log of detected anomalies with severity classification
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: ANOMALY_ALERTS_LOG
+    dimensions:
+      - name: alert_id
+        synonyms: [anomaly id, alert]
+        description: Unique identifier for anomaly alert
+        data_type: VARCHAR
+        expr: ALERT_ID
+      - name: detected_at
+        synonyms: [detection time, when detected, timestamp]
+        description: Timestamp when anomaly was detected
+        data_type: TIMESTAMP
+        expr: DETECTED_AT
+      - name: anomaly_type
+        synonyms: [type, category]
+        description: Type of anomaly detected
+        data_type: VARCHAR
+        expr: ANOMALY_TYPE
+      - name: supplier_name
+        synonyms: [supplier, manufacturer name]
+        description: Name of affected supplier
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+      - name: battery_type_name
+        synonyms: [battery type, battery name]
+        description: Name of affected battery type
+        data_type: VARCHAR
+        expr: BATTERY_TYPE_NAME
+      - name: severity
+        synonyms: [severity level, criticality, priority]
+        description: Severity classification (LOW, MEDIUM, HIGH, CRITICAL)
+        data_type: VARCHAR
+        expr: SEVERITY
+    measures:
+      - name: anomaly_count
+        synonyms: [number of anomalies, alert count]
+        description: Count of anomaly alerts
+        data_type: NUMBER
+        expr: COUNT(*)
+        default_aggregation: sum
+
+  - name: BATTERY_EVENTS_VIEW
+    description: Master unified view of all battery telemetry and failure data
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: BATTERY_EVENTS_VIEW
+    dimensions:
+      - name: event_date
+        synonyms: [date, day]
+        description: Date of the event
+        data_type: DATE
+        expr: DATE(DATE_VALUES)
+      - name: supplier_name
+        synonyms: [supplier, manufacturer]
+        description: Battery supplier name
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+      - name: battery_type_name
+        synonyms: [battery type, battery]
+        description: Battery type name
+        data_type: VARCHAR
+        expr: BATTERY_TYPE_NAME
+      - name: dtc_error_code_text
+        synonyms: [error code, DTC code, trouble code]
+        description: Diagnostic trouble code
+        data_type: VARCHAR
+        expr: DTC_ERROR_CODE_TEXT
+      - name: state
+        synonyms: [location, state name]
+        description: US state where vehicle is located
+        data_type: VARCHAR
+        expr: STATE
+    measures:
+      - name: total_events
+        synonyms: [event count, number of events]
+        description: Total number of battery events
+        data_type: NUMBER
+        expr: COUNT(*)
+        default_aggregation: sum
+
+# Relationships between tables
+relationships:
+  - name: daily_features_to_alerts
+    left_table: DAILY_FEATURES
+    right_table: ANOMALY_ALERTS_LOG
+    join_type: left
+    join_condition: |
+      DAILY_FEATURES.EVENT_DATE = DATE(ANOMALY_ALERTS_LOG.DETECTED_AT)
+      AND DAILY_FEATURES.SUPPLIER_ID = ANOMALY_ALERTS_LOG.SUPPLIER_ID
+
+  - name: alerts_to_events
+    left_table: ANOMALY_ALERTS_LOG
+    right_table: BATTERY_EVENTS_VIEW
+    join_type: left
+    join_condition: |
+      DATE(ANOMALY_ALERTS_LOG.DETECTED_AT) = BATTERY_EVENTS_VIEW.EVENT_DATE
+      AND ANOMALY_ALERTS_LOG.SUPPLIER_NAME = BATTERY_EVENTS_VIEW.SUPPLIER_NAME
+
+# Sample questions the agent can answer
+verified_queries:
+  - question: "Which suppliers show abnormal failure patterns today?"
+    sql: |
+      SELECT supplier_name, severity, COUNT(*) as anomaly_count
+      FROM ANOMALY_ALERTS_LOG
+      WHERE DATE(detected_at) = CURRENT_DATE()
+      GROUP BY supplier_name, severity
+      ORDER BY anomaly_count DESC
+
+  - question: "Show me anomalies from the last 7 days"
+    sql: |
+      SELECT detected_at, supplier_name, battery_type_name, severity, notes
+      FROM ANOMALY_ALERTS_LOG
+      WHERE detected_at >= DATEADD(day, -7, CURRENT_TIMESTAMP())
+      ORDER BY detected_at DESC
+
+  - question: "Is this spike critical or seasonal?"
+    sql: |
+      SELECT 
+        supplier_name,
+        battery_type_name,
+        severity,
+        CASE 
+          WHEN severity IN ('CRITICAL', 'HIGH') THEN 'Critical - Immediate action required'
+          WHEN severity = 'MEDIUM' THEN 'Moderate - Monitor closely'
+          ELSE 'Low - Seasonal variation likely'
+        END as assessment
+      FROM ANOMALY_ALERTS_LOG
+      WHERE detected_at >= DATEADD(day, -1, CURRENT_TIMESTAMP())
+
+  - question: "What is the average DTC count by supplier?"
+    sql: |
+      SELECT 
+        supplier_id,
+        AVG(dtc_count) as avg_dtc_count,
+        AVG(roll7_mean) as avg_rolling_mean
+      FROM DAILY_FEATURES
+      GROUP BY supplier_id
+      ORDER BY avg_dtc_count DESC

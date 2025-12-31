@@ -1,0 +1,235 @@
+-- Validation script for optimized feature tables
+-- Checks data quality and completeness
+-- Created: Dec 2024
+
+USE DATABASE HACKATHON_DB;
+USE SCHEMA ANALYTICS;
+
+-- Step 1: Check if tables exist
+SELECT 'TABLE EXISTENCE CHECK' AS validation_step;
+
+SELECT 
+    table_name,
+    CASE 
+        WHEN table_name IN (
+            SELECT table_name 
+            FROM INFORMATION_SCHEMA.TABLES 
+            WHERE table_schema = 'ANALYTICS'
+        ) THEN '✅ EXISTS'
+        ELSE '❌ MISSING'
+    END AS status
+FROM (
+    SELECT 'DAILY_FEATURES_ENHANCED' AS table_name
+    UNION ALL SELECT 'WEEKLY_FEATURES_ENHANCED'
+    UNION ALL SELECT 'DTC_SEVERITY_TRAINING_DATA_ENHANCED'
+    UNION ALL SELECT 'ML_FEATURES_UNIFIED'
+);
+
+-- Step 2: Row count comparison
+SELECT 'ROW COUNT COMPARISON' AS validation_step;
+
+SELECT 'OLD DAILY_FEATURES' AS table_name, COUNT(*) AS row_count
+FROM HACKATHON_DB.ANALYTICS.DAILY_FEATURES
+UNION ALL
+SELECT 'NEW DAILY_FEATURES_ENHANCED' AS table_name, COUNT(*) AS row_count
+FROM DAILY_FEATURES_ENHANCED
+UNION ALL
+SELECT 'OLD WEEKLY_FEATURES' AS table_name, COUNT(*) AS row_count
+FROM HACKATHON_DB.ANALYTICS.WEEKLY_FEATURES
+UNION ALL
+SELECT 'NEW WEEKLY_FEATURES_ENHANCED' AS table_name, COUNT(*) AS row_count
+FROM WEEKLY_FEATURES_ENHANCED;
+
+-- Step 3: Column count comparison
+SELECT 'COLUMN COUNT COMPARISON' AS validation_step;
+
+SELECT 
+    'OLD DAILY_FEATURES' AS table_name,
+    COUNT(*) AS column_count
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' AND TABLE_NAME = 'DAILY_FEATURES'
+UNION ALL
+SELECT 
+    'NEW DAILY_FEATURES_ENHANCED' AS table_name,
+    COUNT(*) AS column_count
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' AND TABLE_NAME = 'DAILY_FEATURES_ENHANCED'
+UNION ALL
+SELECT 
+    'OLD WEEKLY_FEATURES' AS table_name,
+    COUNT(*) AS column_count
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' AND TABLE_NAME = 'WEEKLY_FEATURES'
+UNION ALL
+SELECT 
+    'NEW WEEKLY_FEATURES_ENHANCED' AS table_name,
+    COUNT(*) AS column_count
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' AND TABLE_NAME = 'WEEKLY_FEATURES_ENHANCED';
+
+-- Step 4: Sample data from enhanced tables
+SELECT 'SAMPLE DATA - DAILY_FEATURES_ENHANCED' AS validation_step;
+
+SELECT 
+    EVENT_DATE,
+    SUPPLIER_ID,
+    BATTERY_TYPE_ID,
+    DTC_COUNT,
+    ROLL7_MEAN,
+    ROLL7_STD,
+    Z_SCORE_7D,
+    DTC_COUNT_LAG1,
+    DTC_COUNT_CHANGE_1D
+FROM DAILY_FEATURES_ENHANCED
+ORDER BY EVENT_DATE DESC
+LIMIT 5;
+
+SELECT 'SAMPLE DATA - WEEKLY_FEATURES_ENHANCED' AS validation_step;
+
+SELECT 
+    WEEK_START,
+    SUPPLIER_ID,
+    BATTERY_TYPE_ID,
+    WEEKLY_DTC_TOTAL,
+    ROLL4_MEAN,
+    Z_SCORE_4W,
+    DTC_CHANGE_WOW,
+    TREND_DIRECTION
+FROM WEEKLY_FEATURES_ENHANCED
+ORDER BY WEEK_START DESC
+LIMIT 5;
+
+-- Step 5: Critical validation - rolling window comparison
+SELECT 'ROLLING WINDOW VALIDATION' AS validation_step;
+
+SELECT 
+    'This shows the difference between old (incorrect) and new (correct) rolling window' AS note;
+
+SELECT 
+    new.EVENT_DATE,
+    new.SUPPLIER_ID,
+    new.BATTERY_TYPE_ID,
+    new.DTC_COUNT,
+    old.ROLL7_MEAN AS old_roll7_mean_incorrect,
+    new.ROLL7_MEAN AS new_roll7_mean_correct,
+    ROUND(new.ROLL7_MEAN - old.ROLL7_MEAN, 2) AS difference,
+    CASE 
+        WHEN ABS(new.ROLL7_MEAN - old.ROLL7_MEAN) > 1 THEN '⚠️ SIGNIFICANT DIFFERENCE'
+        ELSE '✅ MINOR DIFFERENCE'
+    END AS impact
+FROM HACKATHON_DB.ANALYTICS.DAILY_FEATURES old
+JOIN DAILY_FEATURES_ENHANCED new
+    ON old.EVENT_DATE = new.EVENT_DATE
+    AND old.SUPPLIER_ID = new.SUPPLIER_ID
+    AND old.BATTERY_TYPE_ID = new.BATTERY_TYPE_ID
+WHERE old.ROLL7_MEAN IS NOT NULL 
+    AND new.ROLL7_MEAN IS NOT NULL
+    AND ABS(new.ROLL7_MEAN - old.ROLL7_MEAN) > 0.01
+ORDER BY ABS(new.ROLL7_MEAN - old.ROLL7_MEAN) DESC
+LIMIT 20;
+
+-- Step 6: Data quality checks
+SELECT 'DATA QUALITY CHECKS' AS validation_step;
+
+-- Check for NULL values in critical columns
+SELECT 
+    'DAILY_FEATURES_ENHANCED NULL Check' AS check_name,
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN ROLL7_MEAN IS NULL THEN 1 ELSE 0 END) AS null_roll7_mean,
+    SUM(CASE WHEN Z_SCORE_7D IS NULL THEN 1 ELSE 0 END) AS null_z_score_7d,
+    SUM(CASE WHEN DTC_COUNT_LAG1 IS NULL THEN 1 ELSE 0 END) AS null_lag1,
+    CASE 
+        WHEN SUM(CASE WHEN ROLL7_MEAN IS NULL THEN 1 ELSE 0 END) = 0 
+        THEN '✅ NO NULLS IN ROLL7_MEAN'
+        ELSE '⚠️ NULLS FOUND'
+    END AS status
+FROM DAILY_FEATURES_ENHANCED
+WHERE EVENT_DATE >= CURRENT_DATE - 30;
+
+-- Check feature distributions
+SELECT 
+    'DAILY_FEATURES_ENHANCED Distribution' AS check_name,
+    ROUND(AVG(DTC_COUNT), 2) AS avg_dtc_count,
+    ROUND(STDDEV(DTC_COUNT), 2) AS stddev_dtc_count,
+    MIN(DTC_COUNT) AS min_dtc_count,
+    MAX(DTC_COUNT) AS max_dtc_count,
+    ROUND(AVG(Z_SCORE_7D), 2) AS avg_z_score,
+    ROUND(MAX(ABS(Z_SCORE_7D)), 2) AS max_abs_z_score
+FROM DAILY_FEATURES_ENHANCED
+WHERE EVENT_DATE >= CURRENT_DATE - 30;
+
+-- Step 7: Feature completeness check
+SELECT 'FEATURE COMPLETENESS CHECK' AS validation_step;
+
+-- List all columns in enhanced tables
+SELECT 
+    'DAILY_FEATURES_ENHANCED' AS table_name,
+    COLUMN_NAME,
+    DATA_TYPE
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' 
+    AND TABLE_NAME = 'DAILY_FEATURES_ENHANCED'
+ORDER BY ORDINAL_POSITION;
+
+SELECT 
+    'WEEKLY_FEATURES_ENHANCED' AS table_name,
+    COLUMN_NAME,
+    DATA_TYPE
+FROM INFORMATION_SCHEMA.COLUMNS 
+WHERE TABLE_SCHEMA = 'ANALYTICS' 
+    AND TABLE_NAME = 'WEEKLY_FEATURES_ENHANCED'
+ORDER BY ORDINAL_POSITION;
+
+-- Step 8: DTC severity distribution
+SELECT 'DTC SEVERITY DISTRIBUTION' AS validation_step;
+
+SELECT 
+    SEVERITY_LABEL,
+    COUNT(*) AS count,
+    ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 2) AS percentage,
+    ROUND(AVG(TOTAL_OCCURRENCES), 0) AS avg_occurrences,
+    ROUND(AVG(AFFECTED_VEHICLES), 0) AS avg_affected_vehicles
+FROM DTC_SEVERITY_TRAINING_DATA_ENHANCED
+GROUP BY SEVERITY_LABEL
+ORDER BY 
+    CASE SEVERITY_LABEL
+        WHEN 'CRITICAL' THEN 1
+        WHEN 'HIGH' THEN 2
+        WHEN 'MEDIUM' THEN 3
+        WHEN 'LOW' THEN 4
+    END;
+
+-- Step 9: Anomaly detection readiness
+SELECT 'ANOMALY DETECTION READINESS' AS validation_step;
+
+-- Count potential anomalies using z-score
+SELECT 
+    'Potential Anomalies (Z-score > 2)' AS metric,
+    COUNT(*) AS count,
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM DAILY_FEATURES_ENHANCED), 2) AS percentage
+FROM DAILY_FEATURES_ENHANCED
+WHERE ABS(Z_SCORE_7D) > 2
+UNION ALL
+SELECT 
+    'Strong Anomalies (Z-score > 3)' AS metric,
+    COUNT(*) AS count,
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM DAILY_FEATURES_ENHANCED), 2) AS percentage
+FROM DAILY_FEATURES_ENHANCED
+WHERE ABS(Z_SCORE_7D) > 3;
+
+-- Step 10: Summary
+SELECT 'VALIDATION SUMMARY' AS validation_step;
+
+SELECT 
+    '✅ Enhanced tables created successfully' AS status,
+    (SELECT COUNT(*) FROM DAILY_FEATURES_ENHANCED) AS daily_features_rows,
+    (SELECT COUNT(*) FROM WEEKLY_FEATURES_ENHANCED) AS weekly_features_rows,
+    (SELECT COUNT(*) FROM DTC_SEVERITY_TRAINING_DATA_ENHANCED) AS severity_training_rows,
+    (SELECT COUNT(*) FROM ML_FEATURES_UNIFIED) AS unified_features_rows;
+
+SELECT 
+    'Next Steps:' AS action,
+    '1. Review validation results above' AS step_1,
+    '2. Deploy Snowpark procedures' AS step_2,
+    '3. Update ML models' AS step_3,
+    '4. Test and compare model performance' AS step_4;

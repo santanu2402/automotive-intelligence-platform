@@ -1,0 +1,234 @@
+# ============================================================================
+# Semantic Model: Root Cause Analysis Agent
+# Purpose: Automated investigator for quality issues
+# Requirements: 5.1, 5.2
+# ============================================================================
+
+name: root_cause_analysis_agent
+description: |
+  Automated root cause analysis agent that investigates quality issues by
+  correlating failures with suppliers, battery chemistry, DTC codes, and
+  environmental factors to generate data-driven explanations.
+
+tables:
+  - name: BATTERY_EVENTS_VIEW
+    description: Master unified view combining telemetry, DTC, weather, vehicle, part, and supplier data
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: BATTERY_EVENTS_VIEW
+    dimensions:
+      - name: event_date
+        synonyms: [date, day, when]
+        description: Date of the battery event
+        data_type: DATE
+        expr: DATE(DATE_VALUES)
+      - name: supplier_name
+        synonyms: [supplier, manufacturer, vendor]
+        description: Battery supplier name
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+      - name: battery_type_name
+        synonyms: [battery type, battery chemistry, battery]
+        description: Battery type and chemistry
+        data_type: VARCHAR
+        expr: BATTERY_TYPE_NAME
+      - name: dtc_error_code_text
+        synonyms: [error code, DTC code, trouble code, fault code]
+        description: Diagnostic trouble code
+        data_type: VARCHAR
+        expr: DTC_ERROR_CODE_TEXT
+      - name: state
+        synonyms: [location, state name, region]
+        description: US state where vehicle is located
+        data_type: VARCHAR
+        expr: STATE
+      - name: avg_temp_f
+        synonyms: [temperature, temp, weather temp]
+        description: Average temperature in Fahrenheit
+        data_type: NUMBER
+        expr: AVG_TEMP_F
+      - name: avg_wind_speed_mph
+        synonyms: [wind speed, wind]
+        description: Average wind speed in MPH
+        data_type: NUMBER
+        expr: AVG_WIND_SPEED_MPH
+      - name: tot_snowfall_in
+        synonyms: [snowfall, snow, precipitation]
+        description: Total snowfall in inches
+        data_type: NUMBER
+        expr: TOT_SNOWFALL_IN
+    measures:
+      - name: failure_count
+        synonyms: [failures, error count, DTC count]
+        description: Count of battery failures
+        data_type: NUMBER
+        expr: COUNT(*)
+        default_aggregation: sum
+
+  - name: SUPPLIER_COMPONENT_CORRELATION
+    description: Correlation between suppliers, components, and failure patterns
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: SUPPLIER_COMPONENT_CORRELATION
+    dimensions:
+      - name: supplier_name
+        synonyms: [supplier, manufacturer]
+        description: Battery supplier name
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+      - name: battery_type_name
+        synonyms: [battery type, battery chemistry]
+        description: Battery type name
+        data_type: VARCHAR
+        expr: BATTERY_TYPE_NAME
+      - name: component_name
+        synonyms: [component, part]
+        description: Battery component name
+        data_type: VARCHAR
+        expr: COMPONENT_NAME
+    measures:
+      - name: failure_count
+        synonyms: [failures, defects]
+        description: Number of failures for this supplier-component combination
+        data_type: NUMBER
+        expr: FAILURE_COUNT
+        default_aggregation: sum
+      - name: defect_rate
+        synonyms: [failure rate, defect percentage]
+        description: Defect rate as percentage
+        data_type: NUMBER
+        expr: DEFECT_RATE
+        default_aggregation: avg
+
+  - name: DTC_ERROR_FREQUENCY_TABLE
+    description: Frequency analysis of DTC error codes
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: DTC_ERROR_FREQUENCY_TABLE
+    dimensions:
+      - name: dtc_error_code_text
+        synonyms: [error code, DTC code, trouble code]
+        description: Diagnostic trouble code
+        data_type: VARCHAR
+        expr: DTC_ERROR_CODE_TEXT
+      - name: dtc_description
+        synonyms: [error description, description, meaning]
+        description: Human-readable description of the DTC code
+        data_type: VARCHAR
+        expr: DTC_DESCRIPTION
+    measures:
+      - name: frequency
+        synonyms: [count, occurrences, how many]
+        description: Number of times this DTC code occurred
+        data_type: NUMBER
+        expr: FREQUENCY
+        default_aggregation: sum
+
+  - name: TOP_SUPPLIER_QUALITY_TREND
+    description: Time-series supplier performance and quality trends
+    base_table:
+      database: HACKATHON_DB
+      schema: ANALYTICS
+      table: TOP_SUPPLIER_QUALITY_TREND
+    dimensions:
+      - name: event_date
+        synonyms: [date, day, when]
+        description: Date of the event
+        data_type: DATE
+        expr: EVENT_DATE
+      - name: supplier_name
+        synonyms: [supplier, manufacturer]
+        description: Supplier name
+        data_type: VARCHAR
+        expr: SUPPLIER_NAME
+    measures:
+      - name: dtc_count
+        synonyms: [failures, error count]
+        description: Daily DTC count for supplier
+        data_type: NUMBER
+        expr: DTC_COUNT
+        default_aggregation: sum
+
+# Relationships between tables
+relationships:
+  - name: events_to_supplier_correlation
+    left_table: BATTERY_EVENTS_VIEW
+    right_table: SUPPLIER_COMPONENT_CORRELATION
+    join_type: left
+    join_condition: |
+      BATTERY_EVENTS_VIEW.SUPPLIER_NAME = SUPPLIER_COMPONENT_CORRELATION.SUPPLIER_NAME
+      AND BATTERY_EVENTS_VIEW.BATTERY_TYPE_NAME = SUPPLIER_COMPONENT_CORRELATION.BATTERY_TYPE_NAME
+
+  - name: events_to_dtc_frequency
+    left_table: BATTERY_EVENTS_VIEW
+    right_table: DTC_ERROR_FREQUENCY_TABLE
+    join_type: left
+    join_condition: |
+      BATTERY_EVENTS_VIEW.DTC_ERROR_CODE_TEXT = DTC_ERROR_FREQUENCY_TABLE.DTC_ERROR_CODE_TEXT
+
+  - name: supplier_trend_to_events
+    left_table: TOP_SUPPLIER_QUALITY_TREND
+    right_table: BATTERY_EVENTS_VIEW
+    join_type: left
+    join_condition: |
+      TOP_SUPPLIER_QUALITY_TREND.EVENT_DATE = DATE(BATTERY_EVENTS_VIEW.DATE_VALUES)
+      AND TOP_SUPPLIER_QUALITY_TREND.SUPPLIER_NAME = BATTERY_EVENTS_VIEW.SUPPLIER_NAME
+
+# Sample questions the agent can answer
+verified_queries:
+  - question: "Why are failures increasing for Supplier ACME?"
+    sql: |
+      SELECT 
+        event_date,
+        supplier_name,
+        COUNT(*) as failure_count,
+        AVG(avg_temp_f) as avg_temperature,
+        STRING_AGG(DISTINCT dtc_error_code_text, ', ') as error_codes
+      FROM BATTERY_EVENTS_VIEW
+      WHERE supplier_name LIKE '%ACME%'
+      GROUP BY event_date, supplier_name
+      ORDER BY event_date DESC
+      LIMIT 30
+
+  - question: "What's causing high DTC P1794 errors?"
+    sql: |
+      SELECT 
+        b.supplier_name,
+        b.battery_type_name,
+        COUNT(*) as error_count,
+        AVG(b.avg_temp_f) as avg_temp,
+        d.dtc_description
+      FROM BATTERY_EVENTS_VIEW b
+      JOIN DTC_ERROR_FREQUENCY_TABLE d ON b.dtc_error_code_text = d.dtc_error_code_text
+      WHERE b.dtc_error_code_text = 'P1794'
+      GROUP BY b.supplier_name, b.battery_type_name, d.dtc_description
+      ORDER BY error_count DESC
+
+  - question: "Analyze failures for Lithium-Ion batteries in cold weather"
+    sql: |
+      SELECT 
+        supplier_name,
+        battery_type_name,
+        COUNT(*) as failure_count,
+        AVG(avg_temp_f) as avg_temperature,
+        AVG(tot_snowfall_in) as avg_snowfall,
+        STRING_AGG(DISTINCT dtc_error_code_text, ', ') as common_errors
+      FROM BATTERY_EVENTS_VIEW
+      WHERE battery_type_name LIKE '%Lithium-Ion%'
+        AND avg_temp_f < 32
+      GROUP BY supplier_name, battery_type_name
+      ORDER BY failure_count DESC
+
+  - question: "Which components are failing most for each supplier?"
+    sql: |
+      SELECT 
+        supplier_name,
+        component_name,
+        SUM(failure_count) as total_failures,
+        AVG(defect_rate) as avg_defect_rate
+      FROM SUPPLIER_COMPONENT_CORRELATION
+      GROUP BY supplier_name, component_name
+      ORDER BY supplier_name, total_failures DESC
